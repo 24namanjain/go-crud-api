@@ -39,7 +39,7 @@ restart: down build up ## Restart all services
 
 test: ## Run all tests using unified test runner
 	@chmod +x test/run-tests.sh
-	@./test/run-tests.sh 7
+	@./test/run-tests.sh 5
 
 test-crud: ## Run CRUD operations test
 	@chmod +x test/run-tests.sh
@@ -49,9 +49,9 @@ test-search: ## Run search operations test
 	@chmod +x test/run-tests.sh
 	@./test/run-tests.sh 2
 
-test-indexes: ## Run index tests (creation, usage, statistics)
+test-indexes: ## Run index validation test
 	@chmod +x test/run-tests.sh test/prepare-test-data.sh
-	@./test/run-tests.sh 3,4,5
+	@./test/run-tests.sh 3
 
 prepare-data: ## Prepare test data for index tests
 	@chmod +x test/prepare-test-data.sh

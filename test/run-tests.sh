@@ -229,17 +229,17 @@ test_search_operations() {
     
     # Item 1: Potion, enabled, combat school, rarity common, base_value 50, toxicity 20
     RESPONSE=$(curl -s -X POST "${BASE_URL}/rpc/create_alchemy_item?unwrap" \
-        -H "Authorization: Bearer ${token}" \
-        -H "Content-Type: application/json" \
-        -d "{
-            \"catalog_id\": \"${catalog_id}\",
+            -H "Authorization: Bearer ${token}" \
+            -H "Content-Type: application/json" \
+            -d "{
+                \"catalog_id\": \"${catalog_id}\",
             \"item_id\": \"POTION_SWALLOW\",
             \"name\": \"Swallow Potion\",
             \"display_name\": \"Swallow\",
-            \"type\": \"potion\",
-            \"enabled\": true,
+                \"type\": \"potion\",
+                \"enabled\": true,
             \"metadata\": {\"season\": \"2025\", \"tier\": \"common\"},
-            \"string_properties\": {\"school\": \"combat\", \"rarity\": \"common\"},
+                \"string_properties\": {\"school\": \"combat\", \"rarity\": \"common\"},
             \"numeric_properties\": {\"base_value\": 50, \"toxicity_level\": 20}
         }")
     if echo "$RESPONSE" | grep -q '"success":true'; then
@@ -291,25 +291,25 @@ test_search_operations() {
     
     # Test 1: Search by type=potion (should find 2 items)
     print_info "Test 1: Search by type='potion' (expected: 2 items)"
-    SEARCH_RESPONSE=$(curl -s -X POST "${BASE_URL}/rpc/search_alchemy_items?unwrap" \
-        -H "Authorization: Bearer ${token}" \
-        -H "Content-Type: application/json" \
+        SEARCH_RESPONSE=$(curl -s -X POST "${BASE_URL}/rpc/search_alchemy_items?unwrap" \
+            -H "Authorization: Bearer ${token}" \
+            -H "Content-Type: application/json" \
         -d "{\"catalog_id\": \"${catalog_id}\", \"type\": \"potion\", \"limit\": 10}")
-    
-    if echo "$SEARCH_RESPONSE" | grep -q '"success":true'; then
-        ITEM_COUNT=$(echo "$SEARCH_RESPONSE" | jq -r '.data.items | length' 2>/dev/null || echo "0")
-        TOTAL_COUNT=$(echo "$SEARCH_RESPONSE" | jq -r '.data.total' 2>/dev/null || echo "0")
+        
+        if echo "$SEARCH_RESPONSE" | grep -q '"success":true'; then
+            ITEM_COUNT=$(echo "$SEARCH_RESPONSE" | jq -r '.data.items | length' 2>/dev/null || echo "0")
+            TOTAL_COUNT=$(echo "$SEARCH_RESPONSE" | jq -r '.data.total' 2>/dev/null || echo "0")
         if [ "$TOTAL_COUNT" -eq "2" ] && [ "$ITEM_COUNT" -eq "2" ]; then
             print_success "Search by type found $ITEM_COUNT/$TOTAL_COUNT items (expected 2)"
         else
             print_error "Search by type found $ITEM_COUNT items, total $TOTAL_COUNT (expected 2)"
             echo "$SEARCH_RESPONSE" | jq '.' 2>/dev/null | head -20
         fi
-    else
-        print_error "Search query failed"
-        echo "$SEARCH_RESPONSE" | jq '.' 2>/dev/null || echo "$SEARCH_RESPONSE"
-        return 1
-    fi
+        else
+            print_error "Search query failed"
+            echo "$SEARCH_RESPONSE" | jq '.' 2>/dev/null || echo "$SEARCH_RESPONSE"
+            return 1
+        fi
     
     # Test 2: Search by item_id (should find 1 specific item)
     print_info "Test 2: Search by item_id='POTION_SWALLOW' (expected: 1 item)"
@@ -393,44 +393,21 @@ test_search_operations() {
     fi
 }
 
-test_index_creation() {
-    print_section "Index Creation Verification"
+test_index_validation() {
+    print_section "Index Validation"
     
+    # Verify indexes exist (quick check)
     INDEX_COUNT=$(docker compose exec -T postgres psql -U postgres -d nakama -t -c "
         SELECT COUNT(*) FROM pg_indexes 
-        WHERE tablename = 'storage' AND indexname LIKE 'idx_storage%';" | tr -d ' ')
+        WHERE tablename = 'storage' AND indexname LIKE 'idx_storage%';" 2>&1 | tr -d ' \n')
     
-    if [ "$INDEX_COUNT" -ge "3" ]; then
-        print_success "All indexes created ($INDEX_COUNT indexes found)"
-    else
+    if [ "$INDEX_COUNT" -lt "3" ]; then
         print_error "Expected at least 3 indexes, found $INDEX_COUNT"
         return 1
     fi
     
-    # List indexes
-    print_info "Indexes found:"
-    docker compose exec -T postgres psql -U postgres -d nakama -c "
-        SELECT indexname FROM pg_indexes 
-        WHERE tablename = 'storage' AND indexname LIKE 'idx_storage%'
-        ORDER BY indexname;" | grep -E "idx_storage" | sed 's/^/  • /'
-}
-
-test_index_usage() {
-    print_section "Index Usage Verification"
-    
-    # Test BTree index usage
+    # Verify BTree index is actually being used (assertive test)
     print_info "Testing BTree index usage..."
-    
-    # First check if we have enough data
-    ROW_COUNT=$(docker compose exec -T postgres psql -U postgres -d nakama -t -c "
-        SELECT COUNT(*) FROM storage 
-        WHERE collection = 'catalogs' AND key LIKE 'catalog_%_alchemy';" 2>&1 | tr -d ' \n')
-    
-    if [ "$ROW_COUNT" -lt "10" ]; then
-        print_info "Not enough data ($ROW_COUNT rows). Creating test data..."
-        bash "$PREPARE_SCRIPT" > /dev/null 2>&1
-        sleep 2
-    fi
     
     EXPLAIN_OUTPUT=$(docker compose exec -T postgres psql -U postgres -d nakama -c "
         EXPLAIN ANALYZE 
@@ -439,15 +416,11 @@ test_index_usage() {
         ORDER BY key
         LIMIT 10;" 2>&1)
     
-    if echo "$EXPLAIN_OUTPUT" | grep -qi "Index Scan\|Index Only Scan\|Bitmap Index Scan"; then
+    # Check if index is being used
+    if echo "$EXPLAIN_OUTPUT" | grep -qi "Index.*Scan.*idx_storage_catalog_alchemy"; then
         print_success "BTree index is being used"
-        # Show which index was used
-        INDEX_USED=$(echo "$EXPLAIN_OUTPUT" | grep -i "using idx_storage" | head -1 | sed 's/^[[:space:]]*//')
-        if [ -n "$INDEX_USED" ]; then
-            print_info "Index: $INDEX_USED"
-        fi
     else
-        # Force index usage to verify it exists and works
+        # Force index usage to verify it exists
         FORCE_EXPLAIN=$(docker compose exec -T postgres psql -U postgres -d nakama -c "
         SET enable_seqscan = off;
         EXPLAIN ANALYZE 
@@ -457,79 +430,43 @@ test_index_usage() {
         LIMIT 10;
         RESET enable_seqscan;" 2>&1)
         
-        if echo "$FORCE_EXPLAIN" | grep -qi "Index Scan\|Index Only Scan"; then
-            print_success "BTree index exists and works (forced usage)"
-            INDEX_USED=$(echo "$FORCE_EXPLAIN" | grep -i "using idx_storage" | head -1 | sed 's/^[[:space:]]*//')
-            if [ -n "$INDEX_USED" ]; then
-                print_info "Index: $INDEX_USED"
-            fi
-            print_info "Note: PostgreSQL optimizer chose seq scan (faster for small datasets)"
+        if echo "$FORCE_EXPLAIN" | grep -qi "Index.*Scan.*idx_storage"; then
+            print_success "BTree index exists and works"
         else
             print_error "BTree index not found or not working"
-            print_info "Query plan:"
-            echo "$EXPLAIN_OUTPUT" | grep -A5 "QUERY PLAN" | head -10
+            return 1
         fi
     fi
     
-    # Test GIN index usage
-    print_info "Testing GIN index usage..."
+    # Verify GIN indexes exist (check by index name pattern)
+    print_info "Verifying GIN indexes exist..."
+    GIN_COUNT=$(docker compose exec -T postgres psql -U postgres -d nakama -t -c "
+        SELECT COUNT(*) FROM pg_indexes 
+        WHERE tablename = 'storage' 
+        AND indexname LIKE 'idx_storage%'
+        AND (indexname LIKE '%gin%' OR indexname LIKE '%item_id%' OR indexdef LIKE '%GIN%');" 2>&1 | tr -d ' \n')
     
-    # Get a real item_id from test data
-    REAL_ITEM=$(docker compose exec -T postgres psql -U postgres -d nakama -t -c "
-        SELECT value::jsonb->'items'->0->>'item_id' 
-        FROM storage 
-        WHERE collection = 'catalogs' AND key LIKE 'catalog_%_alchemy'
-        LIMIT 1;" 2>&1 | tr -d ' \n')
+    # Alternative: check by checking index names directly
+    if [ -z "$GIN_COUNT" ] || [ "$GIN_COUNT" = "0" ]; then
+        # Check for specific GIN index names
+        GIN_INDEXES=$(docker compose exec -T postgres psql -U postgres -d nakama -t -c "
+            SELECT COUNT(*) FROM pg_indexes 
+            WHERE tablename = 'storage' 
+            AND indexname IN ('idx_storage_value_gin', 'idx_storage_item_id');" 2>&1 | tr -d ' \n')
+        GIN_COUNT="$GIN_INDEXES"
+    fi
     
-    if [ -n "$REAL_ITEM" ] && [ "$REAL_ITEM" != "" ]; then
-        GIN_EXPLAIN=$(docker compose exec -T postgres psql -U postgres -d nakama -c "
-            EXPLAIN ANALYZE 
-            SELECT key FROM storage 
-            WHERE collection = 'catalogs' 
-              AND value::jsonb @> '{\"items\": [{\"item_id\": \"${REAL_ITEM}\"}]}';" 2>&1)
-        
-        if echo "$GIN_EXPLAIN" | grep -qi "gin\|bitmap.*idx_storage"; then
-            print_success "GIN index is being used for JSONB queries"
-            INDEX_USED=$(echo "$GIN_EXPLAIN" | grep -i "using idx_storage" | head -1 | sed 's/^[[:space:]]*//')
-            if [ -n "$INDEX_USED" ]; then
-                print_info "Index: $INDEX_USED"
-            fi
-        else
-            # Force GIN index usage
-            FORCE_GIN=$(docker compose exec -T postgres psql -U postgres -d nakama -c "
-            SET enable_seqscan = off;
-            EXPLAIN ANALYZE 
-            SELECT key FROM storage 
-            WHERE collection = 'catalogs' 
-              AND value::jsonb @> '{\"items\": [{\"item_id\": \"${REAL_ITEM}\"}]}';
-            RESET enable_seqscan;" 2>&1)
-            
-            if echo "$FORCE_GIN" | grep -qi "gin\|bitmap.*idx_storage"; then
-                print_success "GIN index exists and works (forced usage)"
-                print_info "Note: PostgreSQL optimizer may choose seq scan for small datasets"
-            else
-                print_info "GIN index ready (optimizer chose different plan)"
-            fi
-        fi
+    if [ "$GIN_COUNT" -ge "2" ]; then
+        print_success "GIN indexes exist ($GIN_COUNT found)"
     else
-        print_info "GIN index ready (no test data found to verify)"
+        # List what indexes we found for debugging
+        ACTUAL_INDEXES=$(docker compose exec -T postgres psql -U postgres -d nakama -t -c "
+            SELECT indexname FROM pg_indexes 
+            WHERE tablename = 'storage' AND indexname LIKE 'idx_storage%'
+            ORDER BY indexname;" 2>&1 | tr '\n' ',' | sed 's/,$//')
+        print_error "Expected at least 2 GIN indexes, found $GIN_COUNT (found: $ACTUAL_INDEXES)"
+        return 1
     fi
-}
-
-test_index_statistics() {
-    print_section "Index Statistics"
-    
-    docker compose exec -T postgres psql -U postgres -d nakama -c "
-        SELECT 
-            indexrelname as index_name,
-            idx_scan as times_used,
-            idx_tup_read as tuples_read,
-            pg_size_pretty(pg_relation_size(indexrelid)) as size
-        FROM pg_stat_user_indexes 
-        WHERE relname = 'storage' AND indexrelname LIKE 'idx_storage%'
-        ORDER BY idx_scan DESC;" | grep -E "index_name|idx_storage" | head -10
-    
-    print_success "Index statistics retrieved"
 }
 
 test_list_catalogs() {
@@ -540,18 +477,80 @@ test_list_catalogs() {
         return 1
     fi
     
+    # Test 1: Basic listing
+    print_info "Test 1: Basic catalog listing"
     LIST_RESPONSE=$(curl -s -X POST "${BASE_URL}/rpc/list_catalogs?unwrap" \
         -H "Authorization: Bearer ${token}" \
         -H "Content-Type: application/json" \
         -d '{"limit": 10, "offset": 0}')
     
     if echo "$LIST_RESPONSE" | grep -q '"success":true'; then
-        print_success "List catalogs working"
         CATALOG_COUNT=$(echo "$LIST_RESPONSE" | jq -r '.data.catalogs | length' 2>/dev/null || echo "0")
-        print_info "Found $CATALOG_COUNT catalog(s)"
+        TOTAL_COUNT=$(echo "$LIST_RESPONSE" | jq -r '.data.total' 2>/dev/null || echo "0")
+        
+        if [ "$CATALOG_COUNT" -gt "0" ]; then
+            print_success "List catalogs working (found $CATALOG_COUNT catalogs, total: $TOTAL_COUNT)"
+        else
+            print_error "List catalogs returned 0 catalogs"
+            return 1
+        fi
     else
         print_error "List catalogs failed"
         return 1
+    fi
+    
+    # Test 2: Pagination with limit
+    print_info "Test 2: Pagination with limit=3"
+    LIST_RESPONSE_LIMIT=$(curl -s -X POST "${BASE_URL}/rpc/list_catalogs?unwrap" \
+        -H "Authorization: Bearer ${token}" \
+        -H "Content-Type: application/json" \
+        -d '{"limit": 3, "offset": 0}')
+    
+    if echo "$LIST_RESPONSE_LIMIT" | grep -q '"success":true'; then
+        LIMITED_COUNT=$(echo "$LIST_RESPONSE_LIMIT" | jq -r '.data.catalogs | length' 2>/dev/null || echo "0")
+        LIMITED_TOTAL=$(echo "$LIST_RESPONSE_LIMIT" | jq -r '.data.total' 2>/dev/null || echo "0")
+        
+        # Verify limit is respected (should be <= 3)
+        if [ "$LIMITED_COUNT" -le "3" ] && [ "$LIMITED_TOTAL" -ge "$LIMITED_COUNT" ]; then
+            print_success "Pagination limit working (returned $LIMITED_COUNT, total: $LIMITED_TOTAL)"
+        else
+            print_error "Pagination limit not working correctly (returned $LIMITED_COUNT, expected <= 3)"
+            return 1
+        fi
+    else
+        print_error "List catalogs with limit failed"
+        return 1
+    fi
+    
+    # Test 3: Pagination with offset
+    if [ "$LIMITED_TOTAL" -gt "3" ]; then
+        print_info "Test 3: Pagination with offset"
+        LIST_RESPONSE_OFFSET=$(curl -s -X POST "${BASE_URL}/rpc/list_catalogs?unwrap" \
+            -H "Authorization: Bearer ${token}" \
+            -H "Content-Type: application/json" \
+            -d '{"limit": 3, "offset": 3}')
+        
+        if echo "$LIST_RESPONSE_OFFSET" | grep -q '"success":true'; then
+            OFFSET_COUNT=$(echo "$LIST_RESPONSE_OFFSET" | jq -r '.data.catalogs | length' 2>/dev/null || echo "0")
+            
+            # First catalog from offset should be different from first catalog without offset
+            FIRST_WITHOUT_OFFSET=$(echo "$LIST_RESPONSE_LIMIT" | jq -r '.data.catalogs[0]' 2>/dev/null || echo "")
+            FIRST_WITH_OFFSET=$(echo "$LIST_RESPONSE_OFFSET" | jq -r '.data.catalogs[0]' 2>/dev/null || echo "")
+            
+            if [ -n "$FIRST_WITH_OFFSET" ] && [ "$FIRST_WITHOUT_OFFSET" != "$FIRST_WITH_OFFSET" ]; then
+                print_success "Pagination offset working (different results with offset)"
+            elif [ "$OFFSET_COUNT" -eq "0" ]; then
+                print_info "Offset pagination working (no more results at offset 3)"
+            else
+                print_error "Pagination offset may not be working correctly"
+                return 1
+            fi
+        else
+            print_error "List catalogs with offset failed"
+            return 1
+        fi
+    else
+        print_info "Skipping offset test (not enough catalogs for pagination)"
     fi
 }
 
@@ -565,12 +564,10 @@ show_menu() {
     echo -e "${CYAN}Select tests to run:${NC}\n"
     echo -e "  ${GREEN}1${NC}) CRUD Operations"
     echo -e "  ${GREEN}2${NC}) Search Operations"
-    echo -e "  ${GREEN}3${NC}) Index Creation"
-    echo -e "  ${GREEN}4${NC}) Index Usage"
-    echo -e "  ${GREEN}5${NC}) Index Statistics"
-    echo -e "  ${GREEN}6${NC}) List Catalogs"
-    echo -e "  ${GREEN}7${NC}) All Tests"
-    echo -e "  ${GREEN}8${NC}) Custom Selection (comma-separated: 1,2,3)"
+    echo -e "  ${GREEN}3${NC}) Index Validation"
+    echo -e "  ${GREEN}4${NC}) List Catalogs"
+    echo -e "  ${GREEN}5${NC}) All Tests"
+    echo -e "  ${GREEN}6${NC}) Custom Selection (comma-separated: 1,2,3)"
     echo -e "  ${GREEN}0${NC}) Exit"
     echo ""
     read -p "Enter your choice: " choice
@@ -596,9 +593,9 @@ run_tests() {
         fi
     fi
     
-    # Handle "all tests" option (7)
-    if [ "$tests" = "7" ]; then
-        tests="1,2,3,4,5,6"
+    # Handle "all tests" option (5)
+    if [ "$tests" = "5" ]; then
+        tests="1,2,3,4"
     fi
     
     IFS=',' read -ra TEST_ARRAY <<< "$tests"
@@ -606,10 +603,8 @@ run_tests() {
         case "$test_num" in
             1) test_crud_operations ;;
             2) test_search_operations ;;
-            3) test_index_creation ;;
-            4) test_index_usage ;;
-            5) test_index_statistics ;;
-            6) test_list_catalogs ;;
+            3) test_index_validation ;;
+            4) test_list_catalogs ;;
             *) print_error "Invalid test number: $test_num" ;;
         esac
     done
@@ -649,10 +644,8 @@ main() {
             2) run_tests "2" ;;
             3) run_tests "3" ;;
             4) run_tests "4" ;;
-            5) run_tests "5" ;;
-            6) run_tests "6" ;;
-            7) run_tests "1,2,3,4,5,6" ;;
-            8) 
+            5) run_tests "1,2,3,4" ;;
+            6) 
                 read -p "Enter test numbers (comma-separated): " custom_tests
                 run_tests "$custom_tests"
                 ;;
